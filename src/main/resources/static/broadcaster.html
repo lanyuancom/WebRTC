@@ -72,7 +72,7 @@
         <div id="liveChatOverlay"></div> <!-- 新增原因：抖音式聊天显示；用途：在画面左下角滚动展示 -->
     </div>
     <label for="cameraSelect">摄像头来源：</label> <!-- 新增原因：需要让外接/内置摄像头可切换；用途：提供设备选择入口 -->
-    <select id="cameraSelect" disabled></select> <!-- 新增原因：用于列出可用摄像头；用途：切换视频输入设备 -->
+    <select id="cameraSelect"></select> <!-- 变更原因：不需要先点击播放才能切换；用途：允许开播前先选择摄像头并预览 -->
     <button id="refreshDevicesBtn" type="button">刷新设备</button> <!-- 新增原因：WeCam/手机摄像头可能在运行中才注册为设备；用途：无需刷新页面即可重新枚举 -->
     <br> <!-- 变更原因：保持布局换行；用途：让按钮区更清晰 -->
     <button id="startBtn">开始直播</button>
@@ -194,7 +194,6 @@
                 document.getElementById('startBtn').disabled = true;
                 document.getElementById('stopBtn').disabled = false;
                 document.getElementById('status').textContent = '直播中';
-                document.getElementById('cameraSelect').disabled = false; // 新增原因：开始直播后允许切换；用途：外接摄像头场景可操作
                 isStreaming = true; // 新增原因：标记直播状态；用途：切换摄像头时走 replaceTrack
                 console.log('Streaming started');
             }
@@ -214,7 +213,6 @@
             document.getElementById('startBtn').disabled = false;
             document.getElementById('stopBtn').disabled = true;
             document.getElementById('status').textContent = '已停止';
-            document.getElementById('cameraSelect').disabled = true; // 新增原因：停止后不应切换；用途：避免无效操作
             isStreaming = false; // 新增原因：清理直播状态；用途：后续开始直播重新初始化
             console.log('Streaming stopped');
         }
@@ -235,6 +233,7 @@
                 } // 新增原因：结束循环；用途：完成选项构建
                 if (videos.some(v => v.deviceId === currentValue)) { select.value = currentValue; selectedVideoDeviceId = currentValue; } // 新增原因：恢复之前选择；用途：保持一致
                 if (!selectedVideoDeviceId && select.value) { selectedVideoDeviceId = select.value; } // 新增原因：首次默认选择第一个；用途：确保可切换
+                select.disabled = videos.length === 0; // 新增原因：只有没检测到摄像头时才禁用；用途：平时允许先切换后开播
             } catch (e) { console.warn('enumerateDevices failed', e); } // 新增原因：排障；用途：输出原因
         } // 新增原因：结束 refreshCameraDevices；用途：结构清晰
 

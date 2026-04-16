@@ -28,6 +28,7 @@
         </dependency>
     </dependencies>
     <build>
+    <finalName>live</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
