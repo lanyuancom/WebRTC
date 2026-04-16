@@ -158,37 +158,37 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  subgraph BrowserA[主播浏览器 /broadcaster.html]
-    A1[getUserMedia 获取音视频]
-    A2[RTCPeerConnection (多 viewer)]
-    A3[WebSocket /ws/live]
+  subgraph BrowserA["主播浏览器 /broadcaster.html"]
+    A1["getUserMedia 获取音视频"]
+    A2["RTCPeerConnection（多 viewer）"]
+    A3["WebSocket /ws/live"]
   end
 
-  subgraph Server[Spring Boot 服务]
-    S1[静态资源 /static]
-    S2[WebSocket Handler /ws/live\n（信令路由 + 聊天广播）]
+  subgraph Server["Spring Boot 服务"]
+    S1["静态资源 /static"]
+    S2["WebSocket Handler /ws/live<br/>（信令路由 + 聊天广播）"]
   end
 
-  subgraph BrowserV[观众浏览器 /viewer.html]
-    V1[RTCPeerConnection]
-    V2[video.srcObject = remoteStream]
-    V3[WebSocket /ws/live]
+  subgraph BrowserV["观众浏览器 /viewer.html"]
+    V1["RTCPeerConnection"]
+    V2["video.srcObject = remoteStream"]
+    V3["WebSocket /ws/live"]
   end
 
   %% 静态资源
-  Server -->|HTTP(S) 提供| BrowserA
-  Server -->|HTTP(S) 提供| BrowserV
+  Server -->|"HTTP(S) 提供"| BrowserA
+  Server -->|"HTTP(S) 提供"| BrowserV
 
   %% 信令/聊天（WebSocket）
-  BrowserA <--> |signal: offer/answer/ice| S2
-  BrowserV <--> |signal: offer/answer/ice| S2
-  BrowserV --> |chat: 用户XXXX| S2
-  S2 --> |chat broadcast| BrowserA
-  S2 --> |chat broadcast| BrowserV
+  BrowserA <--> |"signal: offer/answer/ice"| S2
+  BrowserV <--> |"signal: offer/answer/ice"| S2
+  BrowserV --> |"chat: 用户XXXX"| S2
+  S2 --> |"chat broadcast"| BrowserA
+  S2 --> |"chat broadcast"| BrowserV
 
   %% 媒体流（WebRTC，点对点）
   A1 --> A2
-  A2 -.->|SRTP 音视频媒体流| V1
+  A2 -.->|"SRTP 音视频媒体流"| V1
   V1 --> V2
 ```
 
@@ -452,7 +452,13 @@ WebSocket 端点：`/ws/live`
 
 ## 12. 讨论社群
 
+QQ群: 1036383470
+
 点击链接加入群聊 **【WebRTC 直播】**：[`https://qm.qq.com/q/uBdnQ3ifBI`](https://qm.qq.com/q/uBdnQ3ifBI)
+
+> 群二维码/群截图（可选）：请将图片放到仓库根目录并命名为 `qqqun.jpg`
+
+![QQ群](qqqun.jpg)
 
 ---
 
