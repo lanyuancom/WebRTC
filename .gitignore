@@ -1,0 +1,24 @@
+### macOS
+.DS_Store
+
+### Maven / Java
+target/
+*.class
+*.log
+
+### Large temp images
+*.pic.jpg
+
+### IntelliJ IDEA
+.idea/
+*.iml
+out/
+
+### VS Code
+.vscode/
+
+### OS / temp
+*.swp
+*.tmp
+*.temp
+

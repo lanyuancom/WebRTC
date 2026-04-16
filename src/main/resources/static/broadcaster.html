@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>直播端</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            text-align: center;
+        }
+        #videoStage {
+            position: relative; /* 新增原因：聊天要覆盖在直播画面内；用途：作为绝对定位参照 */
+            width: 640px; /* 新增原因：与直播画面同宽；用途：保持布局一致 */
+            height: 480px; /* 新增原因：与直播画面同高；用途：覆盖层定位准确 */
+            margin: 20px auto; /* 变更原因：原视频 margin 在 video 上；用途：改由容器控制居中与间距 */
+            border: 1px solid #ccc; /* 变更原因：边框统一到容器；用途：避免 overlay 与视频边框冲突 */
+            background: #000; /* 新增原因：视频未就绪时避免白底；用途：更像直播平台 */
+            overflow: hidden; /* 新增原因：避免 overlay 溢出画面；用途：保持在视频范围内 */
+        }
+        video {
+            width: 640px;
+            height: 480px;
+            border: 0; /* 变更原因：边框由 videoStage 承担；用途：避免双边框 */
+            margin: 0; /* 变更原因：容器已控制间距；用途：让 overlay 精确贴合 */
+            object-fit: cover; /* 新增原因：更像直播画面铺满；用途：视觉更接近抖音/平台 */
+            display: block; /* 新增原因：避免 inline 基线空隙；用途：减少布局抖动 */
+        }
+        #liveChatOverlay {
+            position: absolute; /* 新增原因：覆盖在画面内；用途：固定在左下角 */
+            left: 12px; /* 新增原因：左侧留白；用途：不贴边更美观 */
+            bottom: 12px; /* 新增原因：底部留白；用途：不贴边更美观 */
+            width: 60%; /* 新增原因：平台聊天通常占左侧一部分；用途：不遮挡主要画面 */
+            max-height: 45%; /* 新增原因：避免遮挡过多画面；用途：限制聊天占用高度 */
+            overflow: hidden; /* 新增原因：只显示有限区域；用途：模拟平台“上滚”效果 */
+            pointer-events: none; /* 新增原因：不挡画面交互；用途：仅展示 */
+            display: flex; /* 新增原因：让消息自然贴底；用途：从下往上堆叠 */
+            flex-direction: column; /* 新增原因：列布局；用途：消息逐行堆叠 */
+            justify-content: flex-end; /* 新增原因：消息贴底显示；用途：更像平台 */
+            gap: 6px; /* 新增原因：消息间距；用途：可读 */
+        }
+        .live-chat-item {
+            display: inline-block; /* 新增原因：消息气泡按内容自适应；用途：更像平台 */
+            align-self: flex-start; /* 新增原因：靠左显示；用途：平台风 */
+            padding: 6px 10px; /* 新增原因：气泡内边距；用途：可读 */
+            border-radius: 12px; /* 新增原因：圆角气泡；用途：平台风 */
+            background: rgba(0, 0, 0, 0.55); /* 新增原因：半透明黑底；用途：叠在画面上可读 */
+            color: rgba(255, 255, 255, 0.92); /* 新增原因：白字；用途：暗底可读 */
+            border: 1px solid rgba(255, 255, 255, 0.12); /* 新增原因：浅边框；用途：层次 */
+            backdrop-filter: blur(6px); /* 新增原因：平台常用毛玻璃；用途：更像抖音 */
+            max-width: 100%; /* 新增原因：避免超出 overlay；用途：保持布局 */
+            word-break: break-word; /* 新增原因：长消息换行；用途：不撑破 */
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+        #status {
+            margin: 20px 0;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>直播端</h1>
+    <div id="status">未连接</div>
+    <div id="videoStage"> <!-- 新增原因：容器承载视频与聊天 overlay；用途：实现左下角滚动聊天 -->
+        <video id="localVideo" autoplay muted></video>
+        <div id="liveChatOverlay"></div> <!-- 新增原因：抖音式聊天显示；用途：在画面左下角滚动展示 -->
+    </div>
+    <label for="cameraSelect">摄像头来源：</label> <!-- 新增原因：需要让外接/内置摄像头可切换；用途：提供设备选择入口 -->
+    <select id="cameraSelect" disabled></select> <!-- 新增原因：用于列出可用摄像头；用途：切换视频输入设备 -->
+    <button id="refreshDevicesBtn" type="button">刷新设备</button> <!-- 新增原因：WeCam/手机摄像头可能在运行中才注册为设备；用途：无需刷新页面即可重新枚举 -->
+    <br> <!-- 变更原因：保持布局换行；用途：让按钮区更清晰 -->
+    <button id="startBtn">开始直播</button>
+    <button id="stopBtn" disabled>停止直播</button>
+
+    <script>
+        let socket;
+        let localStream; // 变更原因：改用 WebRTC 传输音视频；用途：保存主播本地 MediaStream
+        let peerByViewerId = new Map(); // 变更原因：一个主播可能有多个观众；用途：为每个 viewer 维护独立 RTCPeerConnection
+        let reconnectAttempts = 0; // 新增原因：需要指数退避；用途：控制重连频率
+        let reconnectTimer = null; // 新增原因：避免重复定时器；用途：保持单一重连任务
+        let selectedVideoDeviceId; // 新增原因：需要记住当前摄像头设备；用途：切换/重采集时使用指定 deviceId
+        let isStreaming = false; // 新增原因：切换摄像头需判断是否处于直播中；用途：决定是否 replaceTrack
+
+        // 初始化WebSocket连接
+        function initWebSocket() {
+            if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) { return; } // 新增原因：重连时可能被多次触发；用途：避免重复建立连接
+            const wsScheme = (location.protocol === 'https:') ? 'wss' : 'ws'; // 变更原因：HTTPS 页面下必须用 wss 避免混合内容；用途：自动选择 ws/wss
+            const wsUrl = `${wsScheme}://${location.host}/ws/live`; // 变更原因：去掉硬编码 IP/端口；用途：跟随当前访问地址，减少部署出错
+            socket = new WebSocket(wsUrl); // 变更原因：使用动态拼装后的 WS 地址；用途：兼容 http/https 两种访问方式
+            
+            socket.onopen = function() {
+                document.getElementById('status').textContent = '已连接';
+                console.log('WebSocket connected');
+                socket.send(JSON.stringify({ type: 'role', role: 'broadcaster' })); // 变更原因：服务端需区分主播/观众；用途：让信令正确路由
+                reconnectAttempts = 0; // 新增原因：连接恢复后应重置退避；用途：下次断线快速重连
+            };
+
+            socket.onmessage = async function(event) { // 变更原因：需要接收 viewer-joined 与 viewer 的 answer/ice；用途：建立 WebRTC
+                try { // 变更原因：解析失败不应导致连接断开；用途：容错
+                    const msg = JSON.parse(event.data); // 变更原因：信令走 JSON；用途：识别消息类型
+                    if (msg.type === 'viewer-joined') { await handleViewerJoined(msg.viewerId); return; } // 变更原因：有新观众加入；用途：创建 offer
+                    if (msg.type === 'signal' && msg.viewerId) { await handleSignalFromViewer(msg.viewerId, msg); return; } // 变更原因：接收 answer/ice；用途：完成协商
+                    if (msg.type === 'chat') { appendChatMessage(`${msg.user || '用户'}: ${msg.message}`); return; } // 新增原因：主播端需要看到观众聊天；用途：渲染聊天内容
+                } catch (e) { console.error('signal parse failed:', e); } // 变更原因：排障；用途：看到具体异常
+            };
+            
+            socket.onclose = function() {
+                document.getElementById('status').textContent = '重连中...'; // 变更原因：服务器断开/重启时用户需要知道正在恢复；用途：更友好提示
+                console.log('WebSocket disconnected');
+                closeAllPeers(); // 新增原因：服务端重启后旧信令上下文丢失；用途：清理旧 PC 等待重新协商
+                scheduleReconnect(); // 新增原因：服务端重启后主播应自动恢复；用途：避免必须手动刷新
+            };
+            
+            socket.onerror = function(error) {
+                console.error('WebSocket error:', error);
+            };
+        }
+
+        function scheduleReconnect() { // 新增原因：封装重连逻辑；用途：让 broadcaster 在服务端重启后自动恢复
+            if (reconnectTimer) { return; } // 新增原因：避免并发多次重连；用途：减少噪音与资源占用
+            const delay = Math.min(10_000, 500 * Math.pow(2, reconnectAttempts)); // 新增原因：指数退避并封顶；用途：既快速恢复又避免狂刷
+            reconnectAttempts += 1; // 新增原因：记录次数；用途：计算下次退避
+            reconnectTimer = setTimeout(() => { // 新增原因：延迟执行重连；用途：按退避策略尝试
+                reconnectTimer = null; // 新增原因：释放标记；用途：允许后续再次调度
+                initWebSocket(); // 新增原因：执行重连；用途：恢复 WS 信令通道
+            }, delay); // 新增原因：使用计算后的延迟；用途：控制节奏
+        } // 新增原因：结束方法；用途：结构清晰
+
+        function closeAllPeers() { // 新增原因：重连前需要清理所有 peer；用途：避免旧连接残留导致异常
+            for (const pc of peerByViewerId.values()) { try { pc.close(); } catch (e) {} } // 新增原因：逐个关闭；用途：释放资源
+            peerByViewerId = new Map(); // 新增原因：清空映射；用途：让后续 viewer-joined 重新创建
+        } // 新增原因：结束方法；用途：结构清晰
+
+        function waitForSocketOpen(timeoutMs) { // 变更原因：原实现可能在 CONNECTING 状态开始推流导致发送失败/丢包；用途：确保 WS open 后再开始发送
+            return new Promise((resolve, reject) => { // 变更原因：把事件回调包装成 Promise；用途：让 startStreaming 可 await
+                if (socket && socket.readyState === WebSocket.OPEN) { resolve(true); return; } // 变更原因：已连接无需等待；用途：快速路径
+                const startAt = Date.now(); // 变更原因：需要计算超时；用途：避免无限等待
+                const timer = setInterval(() => { // 变更原因：readyState 没有 await；用途：轮询等待连接建立
+                    if (socket && socket.readyState === WebSocket.OPEN) { clearInterval(timer); resolve(true); } // 变更原因：open 后结束等待；用途：继续推流流程
+                    if (Date.now() - startAt > timeoutMs) { clearInterval(timer); reject(new Error('WebSocket 连接超时')); } // 变更原因：防止卡死；用途：给用户明确失败原因
+                }, 100); // 变更原因：轮询频率取中间值；用途：兼顾响应与资源占用
+            }); // 变更原因：结束 Promise；用途：返回等待结果
+        } // 变更原因：结束 waitForSocketOpen；用途：封装等待逻辑
+
+        // 获取摄像头权限
+        async function getCamera() {
+            try {
+                if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') { // 变更原因：getUserMedia 在非安全上下文通常不可用；用途：提前给出明确提示，避免误判为代码异常
+                    throw new Error('getUserMedia 需要 HTTPS 或 localhost/127.0.0.1；开发调试可用 Chrome 将该 http 源加入 “Insecure origins treated as secure” 白名单'); // 变更原因：你当前是 http+局域网IP；用途：给出可立即执行的调试路径
+                } // 变更原因：配合上面的安全上下文校验；用途：结束该校验分支
+
+                const getUserMediaFn = (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) // 变更原因：兼容 navigator.mediaDevices 可能为 undefined；用途：优先使用标准 API
+                    ? (constraints) => navigator.mediaDevices.getUserMedia(constraints) // 变更原因：封装成统一函数；用途：统一 Promise 形态，便于 await
+                    : (navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia) // 变更原因：兼容旧浏览器/部分 WebView；用途：提供 legacy API 兜底
+                        ? (constraints) => new Promise((resolve, reject) => (navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia).call(navigator, constraints, resolve, reject)) // 变更原因：legacy API 是回调式；用途：转换为 Promise 以复用 await
+                        : null; // 变更原因：明确无可用 API 的情况；用途：后续抛出可读错误
+
+                if (!getUserMediaFn) { // 变更原因：原实现直接访问 navigator.mediaDevices.getUserMedia 会崩溃；用途：在 API 不存在时给出可读错误
+                    throw new TypeError('当前浏览器不支持 getUserMedia（navigator.mediaDevices 不存在）'); // 变更原因：用明确异常替代 undefined 访问；用途：提示用户升级浏览器或更换运行环境
+                } // 变更原因：配合上面的能力判断；用途：结束该判断分支
+
+                const constraints = { // 新增原因：需要支持指定 deviceId；用途：实现外接/内置摄像头切换
+                    video: selectedVideoDeviceId ? { deviceId: { exact: selectedVideoDeviceId } } : true, // 新增原因：按选择强制设备；用途：切换到指定摄像头
+                    audio: true // 新增原因：保留音频采集；用途：直播带声音
+                }; // 新增原因：结束 constraints；用途：结构化参数
+
+                localStream = await getUserMediaFn(constraints); // 变更原因：WebRTC 使用 MediaStream；用途：供 peerConnection addTrack
+                const video = document.getElementById('localVideo');
+                video.srcObject = localStream; // 变更原因：预览主播画面；用途：确认采集成功
+                await refreshCameraDevices(); // 新增原因：需要在授权后获取带 label 的设备列表；用途：让下拉框显示正确名称
+                return true;
+            } catch (error) {
+                console.error('Error accessing camera:', error);
+                alert(`无法访问摄像头：${error && error.message ? error.message : error}\n\n请检查：1) 浏览器权限 2) 是否 HTTPS/localhost 3) 是否被系统隐私设置拦截`); // 变更原因：原提示过于笼统；用途：把常见根因（HTTPS/权限/系统隐私）直接提示出来
+                return false;
+            }
+        }
+
+        // 开始直播
+        async function startStreaming() {
+            if (!socket || socket.readyState !== WebSocket.OPEN) {
+                initWebSocket();
+            }
+
+            try { await waitForSocketOpen(5000); } catch (e) { alert(`WebSocket 未就绪：${e && e.message ? e.message : e}`); return; } // 变更原因：观看端收不到多因直播端未成功发送；用途：确保 WS ready 并给出清晰提示
+
+            if (await getCamera()) { // 变更原因：WebRTC 仍需采集；用途：没有本地流无法给观众推送
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+                document.getElementById('status').textContent = '直播中';
+                document.getElementById('cameraSelect').disabled = false; // 新增原因：开始直播后允许切换；用途：外接摄像头场景可操作
+                isStreaming = true; // 新增原因：标记直播状态；用途：切换摄像头时走 replaceTrack
+                console.log('Streaming started');
+            }
+        }
+
+        // 停止直播
+        function stopStreaming() {
+            closeAllPeers(); // 变更原因：统一清理逻辑；用途：停止直播时关闭所有 peer
+
+            if (localStream) { localStream.getTracks().forEach(track => track.stop()); localStream = null; } // 变更原因：停止采集；用途：释放摄像头/麦克风
+            
+            if (socket) {
+                socket.close();
+                socket = null;
+            }
+            
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+            document.getElementById('status').textContent = '已停止';
+            document.getElementById('cameraSelect').disabled = true; // 新增原因：停止后不应切换；用途：避免无效操作
+            isStreaming = false; // 新增原因：清理直播状态；用途：后续开始直播重新初始化
+            console.log('Streaming stopped');
+        }
+
+        async function refreshCameraDevices() { // 新增原因：外接摄像头需要可选列表；用途：枚举并渲染下拉框
+            try { // 新增原因：枚举可能因权限/浏览器限制失败；用途：容错
+                if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) { return; } // 新增原因：兼容无 API 环境；用途：避免报错
+                const devices = await navigator.mediaDevices.enumerateDevices(); // 新增原因：需要拿到设备列表；用途：填充下拉框
+                const videos = devices.filter(d => d.kind === 'videoinput'); // 新增原因：只显示摄像头；用途：避免混入麦克风
+                const select = document.getElementById('cameraSelect'); // 新增原因：需要操作 DOM；用途：更新选项
+                const currentValue = selectedVideoDeviceId || select.value; // 新增原因：更新列表时尽量保留当前选择；用途：避免跳回默认
+                select.innerHTML = ''; // 新增原因：重建选项列表；用途：同步最新设备状态
+                for (const d of videos) { // 新增原因：逐个添加 option；用途：让用户选择
+                    const opt = document.createElement('option'); // 新增原因：创建选项；用途：展示设备
+                    opt.value = d.deviceId; // 新增原因：切换需要 deviceId；用途：作为约束输入
+                    opt.textContent = d.label || `摄像头(${d.deviceId.slice(0, 6)}...)`; // 新增原因：未授权时 label 为空；用途：提供可辨识文本
+                    select.appendChild(opt); // 新增原因：插入到下拉框；用途：显示
+                } // 新增原因：结束循环；用途：完成选项构建
+                if (videos.some(v => v.deviceId === currentValue)) { select.value = currentValue; selectedVideoDeviceId = currentValue; } // 新增原因：恢复之前选择；用途：保持一致
+                if (!selectedVideoDeviceId && select.value) { selectedVideoDeviceId = select.value; } // 新增原因：首次默认选择第一个；用途：确保可切换
+            } catch (e) { console.warn('enumerateDevices failed', e); } // 新增原因：排障；用途：输出原因
+        } // 新增原因：结束 refreshCameraDevices；用途：结构清晰
+
+        async function switchCamera(deviceId) { // 新增原因：外接摄像头切换入口；用途：在直播中替换视频轨道
+            if (!deviceId || deviceId === selectedVideoDeviceId) { return; } // 新增原因：无变化无需处理；用途：减少开销
+            selectedVideoDeviceId = deviceId; // 新增原因：记录选择；用途：后续 getCamera 使用
+            if (!isStreaming) { await getCamera(); return; } // 新增原因：未开播只需要更新预览；用途：不涉及 replaceTrack
+            const oldStream = localStream; // 新增原因：切换后要停止旧轨道；用途：释放摄像头资源
+            await getCamera(); // 新增原因：用新的 deviceId 重新采集；用途：得到新 video track
+            const newVideoTrack = localStream && localStream.getVideoTracks ? localStream.getVideoTracks()[0] : null; // 新增原因：需要替换轨道；用途：获取新 video track
+            if (!newVideoTrack) { return; } // 新增原因：无视频轨道则无法切换；用途：安全退出
+            for (const pc of peerByViewerId.values()) { // 新增原因：需要对所有 viewer 生效；用途：无缝切换画面
+                const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video'); // 新增原因：找到视频 sender；用途：调用 replaceTrack
+                if (sender) { try { await sender.replaceTrack(newVideoTrack); } catch (e) { console.warn('replaceTrack failed', e); } } // 新增原因：不同浏览器实现差异；用途：容错切换
+            } // 新增原因：结束循环；用途：完成所有连接的切换
+            if (oldStream) { oldStream.getVideoTracks().forEach(t => t.stop()); } // 新增原因：释放旧摄像头；用途：避免占用与发热
+        } // 新增原因：结束 switchCamera；用途：结构清晰
+
+        function appendChatMessage(text) { // 新增原因：主播端需要统一追加聊天；用途：渲染到画面左下角 overlay
+            const box = document.getElementById('liveChatOverlay'); // 变更原因：从独立聊天框改为画面内 overlay；用途：抖音式展示
+            if (!box) { return; } // 新增原因：DOM 可能不存在；用途：容错
+            const div = document.createElement('div'); // 新增原因：逐条消息一个气泡；用途：平台风
+            div.className = 'live-chat-item'; // 新增原因：应用平台风样式；用途：半透明气泡
+            div.textContent = text; // 新增原因：显示消息内容；用途：展示“XX用户: …”
+            box.appendChild(div); // 新增原因：追加到 overlay；用途：显示
+            while (box.children.length > 20) { box.removeChild(box.firstChild); } // 新增原因：限制条数避免无限增长；用途：性能与观感
+        } // 新增原因：结束 appendChatMessage；用途：结构清晰
+
+        async function handleViewerJoined(viewerId) { // 新增原因：新观众加入需要创建连接；用途：为该 viewer 发 offer
+            if (!localStream) { console.warn('localStream not ready'); return; } // 新增原因：没有本地流无法 addTrack；用途：避免空协商
+            const pc = createPeerConnection(viewerId); // 新增原因：每个 viewer 独立连接；用途：支持多观众
+            peerByViewerId.set(viewerId, pc); // 新增原因：保存引用；用途：后续处理 answer/ice
+            const offer = await pc.createOffer(); // 新增原因：主播发起 offer；用途：开始 SDP 协商
+            await pc.setLocalDescription(offer); // 新增原因：本地描述必须设置；用途：让 ICE/SDP 完整
+            socket.send(JSON.stringify({ type: 'signal', target: viewerId, viewerId: viewerId, sdp: pc.localDescription })); // 新增原因：通过服务端转发；用途：把 offer 发给该 viewer
+        } // 新增原因：结束方法；用途：结构清晰
+
+        async function handleSignalFromViewer(viewerId, msg) { // 新增原因：接收 viewer 的 answer/ice；用途：完成连接
+            const pc = peerByViewerId.get(viewerId) || createPeerConnection(viewerId); // 新增原因：容错创建；用途：避免时序问题
+            peerByViewerId.set(viewerId, pc); // 新增原因：确保保存；用途：后续继续使用
+            if (msg.sdp) { await pc.setRemoteDescription(msg.sdp); } // 新增原因：收到 answer；用途：完成 SDP 协商
+            if (msg.candidate) { try { await pc.addIceCandidate(msg.candidate); } catch (e) { console.warn('addIceCandidate failed', e); } } // 新增原因：ICE 打洞；用途：建立可达路径
+        } // 新增原因：结束方法；用途：结构清晰
+
+        function createPeerConnection(viewerId) { // 新增原因：统一创建 PC；用途：集中设置事件与 track
+            const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }); // 新增原因：公网/复杂网络需要 STUN；用途：提高连通性
+            localStream.getTracks().forEach(t => pc.addTrack(t, localStream)); // 新增原因：推送音视频轨道；用途：让 viewer 收到媒体
+            pc.onicecandidate = (e) => { if (e.candidate && socket && socket.readyState === WebSocket.OPEN) { socket.send(JSON.stringify({ type: 'signal', target: viewerId, viewerId: viewerId, candidate: e.candidate })); } }; // 新增原因：交换 ICE；用途：完成 P2P 建链
+            pc.onconnectionstatechange = () => { console.log('pc state', viewerId, pc.connectionState); }; // 新增原因：排障；用途：观察连接状态
+            return pc; // 新增原因：返回实例；用途：供调用方保存
+        } // 新增原因：结束方法；用途：结构清晰
+
+        // 绑定事件
+        document.getElementById('startBtn').addEventListener('click', startStreaming);
+        document.getElementById('stopBtn').addEventListener('click', stopStreaming);
+        document.getElementById('cameraSelect').addEventListener('change', (e) => { switchCamera(e.target.value); }); // 新增原因：用户选择设备时切换；用途：支持外接摄像头
+        document.getElementById('refreshDevicesBtn').addEventListener('click', () => { refreshCameraDevices(); }); // 新增原因：手动触发重新枚举；用途：支持 WeCam/Continuity Camera 等动态设备
+
+        if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') { // 新增原因：设备热插拔时需要自动更新；用途：插上手机摄像头后自动出现在下拉框
+            navigator.mediaDevices.addEventListener('devicechange', () => { refreshCameraDevices(); }); // 新增原因：监听设备变化；用途：自动刷新摄像头列表
+        } // 新增原因：结束能力判断；用途：兼容部分浏览器实现差异
+
+        // 页面加载时初始化
+        window.onload = function() {
+            initWebSocket();
+            refreshCameraDevices(); // 新增原因：预先填充列表（可能无 label）；用途：让用户看到可选项
+        };
+    </script>
+</body>
+</html>

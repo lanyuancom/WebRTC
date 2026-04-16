@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>直播观看</title>
+    <style>
+        html, body {
+            height: 100%; /* 新增原因：全屏布局需要父容器有高度；用途：让 100vh/100% 生效更稳定 */
+        }
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0; /* 变更原因：需要全屏画面；用途：去掉默认外边距避免留白 */
+            text-align: center;
+            background: #000; /* 新增原因：全屏视频未就绪时避免白屏；用途：更像平台 */
+        }
+        /* video 标签尺寸由 #videoStage 接管 */ /* 变更原因：全屏时 video 固定像素会限制铺满；用途：改为 stage 控制尺寸 */
+        #pageContainer {
+            width: 100vw; /* 变更原因：适配手机与电脑；用途：铺满视口宽度 */
+            height: 100vh; /* 变更原因：全屏画面；用途：铺满视口高度 */
+            text-align: left; /* 变更原因：聊天区域需要左对齐；用途：更易读 */
+            position: relative; /* 新增原因：顶部状态/未来控件可能需要定位；用途：提供参照 */
+        }
+        #videoStage {
+            position: relative; /* 新增原因：聊天要覆盖在画面内；用途：作为绝对定位参照 */
+            width: 100%; /* 变更原因：全屏画面；用途：铺满父容器宽度 */
+            height: 100%; /* 变更原因：全屏画面；用途：铺满父容器高度 */
+            border-radius: 0; /* 变更原因：全屏更像平台；用途：去掉圆角避免边缘露底 */
+            overflow: hidden; /* 新增原因：overlay 不应溢出画面；用途：保持在视频范围内 */
+            border: 0; /* 变更原因：全屏不需要边框；用途：避免出现边线 */
+            background: #000; /* 新增原因：视频未就绪时避免白底；用途：平台风 */
+        }
+        #remoteVideo {
+            width: 100%; /* 新增原因：stage 内自适应；用途：铺满画面 */
+            height: 100%; /* 新增原因：stage 内自适应；用途：铺满画面 */
+            border: 0; /* 变更原因：边框由 stage 承担；用途：避免双边框 */
+            margin: 0; /* 变更原因：stage 内不需要外边距；用途：overlay 精确定位 */
+            object-fit: cover; /* 新增原因：平台常用铺满裁剪；用途：观感更像直播 */
+        }
+        #chatOverlay {
+            position: absolute; /* 新增原因：要覆盖在画面内；用途：贴在视频底部 */
+            left: 0; /* 新增原因：从左铺开；用途：占满宽度 */
+            right: 0; /* 新增原因：从右铺开；用途：占满宽度 */
+            bottom: 0; /* 新增原因：固定在画面底部；用途：输入框贴底 */
+            padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); /* 变更原因：适配手机底部安全区；用途：避免输入条被 Home 指示条遮挡 */
+            display: flex; /* 新增原因：上下布局；用途：消息在上输入在下 */
+            flex-direction: column; /* 新增原因：列布局；用途：符合“上消息下输入” */
+            gap: 8px; /* 新增原因：消息区与输入区间距；用途：更清爽 */
+            pointer-events: none; /* 新增原因：overlay 覆盖视频但不挡交互；用途：只让内部控件可点击 */
+        }
+        #chatMessages {
+            max-height: 40vh; /* 变更原因：全屏时按视口高度约束更直观；用途：避免遮挡过多画面 */
+            overflow-y: auto; /* 变更原因：消息需要滚动；用途：平台风滚动区域 */
+            padding: 10px; /* 变更原因：需要内边距；用途：可读 */
+            border-radius: 12px; /* 变更原因：平台风圆角；用途：一致 */
+            background: rgba(0, 0, 0, 0.45); /* 变更原因：半透明黑底；用途：叠在画面上可读 */
+            border: 1px solid rgba(255, 255, 255, 0.12); /* 变更原因：暗底浅边框；用途：层次 */
+            color: #fff; /* 变更原因：白字；用途：可读 */
+            pointer-events: auto; /* 新增原因：允许滚动/选中；用途：能滚动查看历史 */
+        }
+        #chatMessages::-webkit-scrollbar {
+            width: 8px; /* 新增原因：平台风细滚动条；用途：更精致 */
+        }
+        #chatMessages::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.18); /* 新增原因：暗色滚动条；用途：不抢眼 */
+            border-radius: 8px; /* 新增原因：圆角滚动条；用途：平台风一致 */
+        }
+        #chatMessages::-webkit-scrollbar-track {
+            background: transparent; /* 新增原因：不需要轨道底色；用途：保持干净 */
+        }
+        #chatControls {
+            display: flex; /* 新增原因：输入框与按钮需要在同一行；用途：布局更紧凑 */
+            gap: 10px; /* 新增原因：控件之间需要间距；用途：提升可用性 */
+            background: rgba(0, 0, 0, 0.55); /* 新增原因：输入条半透明黑底；用途：贴近平台风 */
+            border: 1px solid rgba(255, 255, 255, 0.14); /* 新增原因：暗底边框；用途：层次 */
+            border-radius: 14px; /* 新增原因：平台风圆角输入条；用途：更像直播平台 */
+            padding: 8px; /* 新增原因：输入条内边距；用途：手感更好 */
+            pointer-events: auto; /* 新增原因：允许点击输入/按钮；用途：配合 overlay 的 pointer-events:none */
+        }
+        #chatInput {
+            flex: 1; /* 变更原因：固定宽度在不同窗口下不友好；用途：让输入框占满剩余宽度 */
+            padding: 10px;
+            font-size: 14px;
+            color: #fff; /* 新增原因：暗色输入框白字；用途：可读 */
+            background: transparent; /* 变更原因：输入条已有背景；用途：避免双层底色 */
+            border: 0; /* 变更原因：输入条已有边框；用途：避免双边框 */
+            border-radius: 10px; /* 新增原因：保持圆角；用途：与容器一致 */
+            outline: none; /* 新增原因：用自定义 focus 样式；用途：避免默认蓝框突兀 */
+        }
+        #chatInput::placeholder {
+            color: rgba(255, 255, 255, 0.6); /* 新增原因：暗底 placeholder 需要更柔和；用途：可读且不抢眼 */
+        }
+        #chatInput:focus {
+            box-shadow: none; /* 变更原因：input 已无边框；用途：交给 chatControls focus-within 处理 */
+        }
+        #chatControls:focus-within {
+            border-color: rgba(88, 166, 255, 0.65); /* 新增原因：平台风高亮；用途：提示聚焦 */
+            box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.18); /* 新增原因：增强 focus 可见性；用途：更像平台输入体验 */
+        }
+        #sendBtn {
+            padding: 10px 20px;
+            font-size: 14px;
+            cursor: pointer;
+            white-space: nowrap; /* 新增原因：避免按钮文字换行；用途：保持按钮稳定 */
+            border: 1px solid rgba(255, 255, 255, 0.18); /* 新增原因：暗底按钮边界；用途：更立体 */
+            border-radius: 10px; /* 新增原因：与输入框一致；用途：平台风 */
+            color: #fff; /* 新增原因：平台风白字；用途：暗底可读 */
+            background: linear-gradient(135deg, #2f81f7 0%, #1f6feb 100%); /* 新增原因：平台风主色按钮；用途：更像“发送”操作 */
+        }
+        #sendBtn:hover {
+            filter: brightness(1.05); /* 新增原因：hover 反馈；用途：增强交互感 */
+        }
+        #sendBtn:active {
+            transform: translateY(1px); /* 新增原因：按下反馈；用途：平台风按钮手感 */
+        }
+        #status {
+            position: absolute; /* 新增原因：全屏下应覆盖在画面上；用途：不占布局空间 */
+            top: calc(10px + env(safe-area-inset-top)); /* 新增原因：适配刘海；用途：避免被遮挡 */
+            left: 12px; /* 新增原因：平台风左上角提示；用途：更像直播 */
+            z-index: 5; /* 新增原因：确保在视频之上；用途：可见 */
+            margin: 0; /* 变更原因：使用绝对定位；用途：不需要外边距 */
+            font-weight: bold;
+            color: rgba(255, 255, 255, 0.92); /* 新增原因：全屏黑底需要白字；用途：可读 */
+            background: rgba(0, 0, 0, 0.35); /* 新增原因：状态条半透明底；用途：对比度 */
+            padding: 6px 10px; /* 新增原因：可点击/可读；用途：触摸友好 */
+            border-radius: 10px; /* 新增原因：平台风圆角；用途：统一 */
+        }
+        .message {
+            margin: 5px 0;
+            padding: 5px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08); /* 变更原因：暗底下浅分割线；用途：保持层次 */
+            color: #fff; /* 新增原因：平台风白字；用途：暗底可读 */
+            word-break: break-word; /* 新增原因：长消息不应撑破容器；用途：保持布局稳定 */
+        }
+        .message.system {
+            color: rgba(255, 255, 255, 0.72); /* 变更原因：系统消息在暗底下需浅灰白；用途：弱化但可读 */
+            font-style: italic;
+        }
+        .message.user {
+            color: rgba(255, 255, 255, 0.92); /* 变更原因：用户消息在暗底下需高对比；用途：主内容突出 */
+        }
+    </style>
+</head>
+<body>
+    <div id="status">未连接</div>
+    <div id="pageContainer">
+        <div id="videoStage">
+            <video id="remoteVideo" autoplay playsinline muted></video> <!-- 变更原因：Chrome 常阻止带音频的自动播放；用途：静音+内联播放以保证远端流能自动开始 -->
+            <div id="chatOverlay">
+                <div id="chatMessages"></div>
+                <div id="chatControls">
+                    <input type="text" id="chatInput" placeholder="输入消息...">
+                    <button id="sendBtn">发送</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let socket;
+        let pc; // 变更原因：MSE 拼 WebM 分片不稳定；用途：改用 WebRTC 直接传输媒体
+        let remoteStream; // 变更原因：需要承载远端轨道；用途：赋值给 video.srcObject 播放
+        let pendingCandidates = []; // 变更原因：ICE 可能先于 setRemoteDescription 到达；用途：暂存后补加
+        let viewerId; // 变更原因：viewer 端需要携带自身 id 便于主播端路由；用途：在 answer/ice 信令中带上 viewerId
+        let userLabel = (localStorage.getItem('live_user_label') || ''); // 新增原因：未登录无法获取用户信息；用途：为每个用户生成稳定编号并本地持久化
+        if (!userLabel) { userLabel = `用户${Math.floor(1000 + Math.random() * 9000)}`; localStorage.setItem('live_user_label', userLabel); } // 新增原因：首次进入需要生成编号；用途：让聊天显示“XX用户:”
+
+        // 初始化WebSocket连接
+        function initWebSocket() {
+            if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) { return; } // 新增原因：重连时可能被多次触发；用途：避免重复建立连接
+            const wsScheme = (location.protocol === 'https:') ? 'wss' : 'ws'; // 变更原因：HTTPS 页面下必须用 wss 避免混合内容；用途：自动选择 ws/wss
+            const wsUrl = `${wsScheme}://${location.host}/ws/live`; // 变更原因：去掉硬编码域名/端口；用途：跟随当前访问地址，减少环境差异
+            socket = new WebSocket(wsUrl); // 变更原因：使用动态拼装后的 WS 地址；用途：兼容 http/https 两种访问方式
+            
+            socket.onopen = function() {
+                document.getElementById('status').textContent = '已连接';
+                addMessage('system', '已连接到直播间');
+                console.log('WebSocket connected');
+                socket.send(JSON.stringify({ type: 'role', role: 'viewer' })); // 变更原因：服务端需区分主播/观众；用途：触发主播发 offer
+                reconnectAttempts = 0; // 新增原因：连接恢复后应重置退避；用途：下次断线快速重连
+            };
+            
+            socket.onmessage = function(event) {
+                try {
+                    const data = JSON.parse(event.data); // 变更原因：聊天仍使用 JSON 文本；用途：保持原功能不变
+                    if (data.type === 'viewer-id') { viewerId = data.viewerId; console.log('viewerId:', viewerId); return; } // 变更原因：服务端下发 viewerId；用途：后续信令携带该 id
+                    if (data.type === 'signal') { handleSignalFromBroadcaster(data); return; } // 变更原因：WebRTC 信令；用途：处理 offer/ice
+                    if (data.type === 'system') { addMessage('system', data.message); return; } // 新增原因：服务端可能提示“暂无主播”；用途：让观众看到明确状态
+                    if (data.type === 'chat') { addMessage('user', `${data.user || '用户'}: ${data.message}`); } // 变更原因：需要显示用户编号；用途：消息展示为“XX用户: 内容”
+                } catch (error) {
+                    console.error('Error parsing message:', error);
+                }
+            };
+            
+            socket.onclose = function() {
+                document.getElementById('status').textContent = '重连中...'; // 变更原因：服务器断开/重启时用户需要知道正在恢复；用途：更友好提示
+                addMessage('system', '与直播间断开连接，正在尝试重连...'); // 变更原因：断线后应提示重连；用途：减少困惑
+                console.log('WebSocket disconnected');
+                resetPeerConnection(); // 新增原因：断线后旧 PC/ICE 无法复用；用途：重连后重新协商
+                scheduleReconnect(); // 新增原因：服务器重启后需要自动恢复；用途：避免必须手动刷新/重开
+            };
+            
+            socket.onerror = function(error) {
+                console.error('WebSocket error:', error);
+            };
+        }
+
+        let reconnectAttempts = 0; // 新增原因：需要指数退避；用途：控制重连频率
+        let reconnectTimer = null; // 新增原因：避免重复定时器；用途：保持单一重连任务
+
+        function scheduleReconnect() { // 新增原因：封装重连逻辑；用途：让 viewer 在服务端重启后自动恢复
+            if (reconnectTimer) { return; } // 新增原因：避免并发多次重连；用途：减少噪音与资源占用
+            const delay = Math.min(10_000, 500 * Math.pow(2, reconnectAttempts)); // 新增原因：指数退避并封顶；用途：既快速恢复又避免狂刷
+            reconnectAttempts += 1; // 新增原因：记录次数；用途：计算下次退避
+            reconnectTimer = setTimeout(() => { // 新增原因：延迟执行重连；用途：按退避策略尝试
+                reconnectTimer = null; // 新增原因：释放标记；用途：允许后续再次调度
+                initWebSocket(); // 新增原因：执行重连；用途：恢复 WS 信令通道
+            }, delay); // 新增原因：使用计算后的延迟；用途：控制节奏
+        } // 新增原因：结束方法；用途：结构清晰
+
+        function resetPeerConnection() { // 新增原因：断线/重连需要重建 WebRTC；用途：避免 stuck 状态
+            try { if (pc) { pc.close(); } } catch (e) {} // 新增原因：安全关闭；用途：释放资源
+            pc = null; // 新增原因：标记需重建；用途：下一次 offer 来时重建
+            remoteStream = null; // 新增原因：远端流已失效；用途：避免继续复用
+            pendingCandidates = []; // 新增原因：旧候选不再有效；用途：清空缓存
+            const videoEl = document.getElementById('remoteVideo'); // 新增原因：需要清空画面；用途：让用户看到断线状态
+            if (videoEl) { videoEl.srcObject = null; } // 新增原因：解绑流；用途：避免停留在旧画面
+        } // 新增原因：结束方法；用途：结构清晰
+
+        // 添加聊天消息
+        function addMessage(type, content) {
+            const chatMessages = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}`;
+            messageDiv.textContent = content;
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // 发送聊天消息
+        function sendMessage() {
+            const input = document.getElementById('chatInput');
+            const message = input.value.trim();
+            if (message && socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: 'chat', user: userLabel, message: message })); // 变更原因：需要携带用户编号；用途：主播端/其他观众可显示来源
+                input.value = '';
+            }
+        }
+
+        // 绑定事件
+        document.getElementById('sendBtn').addEventListener('click', sendMessage);
+        document.getElementById('chatInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        // 页面加载时初始化
+        window.onload = function() {
+            initWebSocket();
+        };
+
+        async function handleSignalFromBroadcaster(msg) { // 新增原因：接收主播信令；用途：完成 WebRTC 协商
+            if (!pc) { createPeerConnection(); } // 新增原因：首次收到 offer 才创建；用途：懒初始化
+            if (msg.sdp) { // 新增原因：处理 offer；用途：生成 answer 回传
+                await pc.setRemoteDescription(msg.sdp); // 新增原因：必须先 setRemoteDescription；用途：才能 createAnswer
+                const answer = await pc.createAnswer(); // 新增原因：viewer 响应 offer；用途：生成本地 SDP
+                await pc.setLocalDescription(answer); // 新增原因：设置本地描述；用途：让 ICE/SDP 完整
+                socket.send(JSON.stringify({ type: 'signal', target: 'broadcaster', viewerId: viewerId, sdp: pc.localDescription })); // 变更原因：此前 viewerId 为空导致主播端忽略；用途：明确携带 viewerId 以便路由
+                for (const c of pendingCandidates) { try { await pc.addIceCandidate(c); } catch (e) {} } // 新增原因：补加早到的 ICE；用途：避免丢失候选
+                pendingCandidates = []; // 新增原因：清空缓存；用途：释放内存
+                return; // 新增原因：结束 sdp 分支；用途：避免继续执行
+            } // 新增原因：结束 sdp 处理；用途：继续处理 candidate
+            if (msg.candidate) { // 新增原因：处理 ICE；用途：打洞建立路径
+                if (pc.remoteDescription) { await pc.addIceCandidate(msg.candidate); } else { pendingCandidates.push(msg.candidate); } // 新增原因：remoteDescription 未就绪时 addIceCandidate 可能失败；用途：暂存
+            } // 新增原因：结束 candidate 分支；用途：结构清晰
+        } // 新增原因：结束方法；用途：结构清晰
+
+        function createPeerConnection() { // 新增原因：集中创建 PC；用途：设置事件与 remote track
+            pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }); // 新增原因：提高 NAT 下连通性；用途：STUN
+            remoteStream = new MediaStream(); // 新增原因：需要承载远端轨道；用途：绑定 video 播放
+            const videoEl = document.getElementById('remoteVideo'); // 变更原因：后续需要主动调用 play；用途：避免 autoplay 策略导致黑屏
+            videoEl.srcObject = remoteStream; // 变更原因：绑定远端流；用途：显示画面
+            pc.ontrack = (e) => { // 变更原因：需要在收到轨道时触发播放；用途：确保画面出来
+                e.streams[0].getTracks().forEach(t => remoteStream.addTrack(t)); // 变更原因：把轨道加入远端流；用途：让 video 能渲染
+                console.log('ontrack kind=', e.track && e.track.kind); // 变更原因：你现在无画面需要确认是否收到轨道；用途：快速判断问题位置
+                videoEl.play().catch(err => console.warn('video.play blocked:', err)); // 变更原因：部分浏览器仍可能阻止；用途：打印原因便于继续处理
+            }; // 变更原因：结束 ontrack；用途：完成接收与播放触发
+            pc.onicecandidate = (e) => { if (e.candidate && socket && socket.readyState === WebSocket.OPEN) { socket.send(JSON.stringify({ type: 'signal', target: 'broadcaster', viewerId: viewerId, candidate: e.candidate })); } }; // 变更原因：此前未带 viewerId 导致主播端无法路由；用途：确保 ICE 能被正确关联到 PC
+            pc.onconnectionstatechange = () => { console.log('pc state', pc.connectionState); }; // 新增原因：排障；用途：观察状态变化
+        } // 新增原因：结束方法；用途：结构清晰
+    </script>
+</body>
+</html>
